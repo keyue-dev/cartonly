@@ -1,0 +1,12 @@
+services:
+  carton-mark:
+    build: .
+    image: carton-mark:latest
+    container_name: carton-mark
+    restart: unless-stopped
+    ports:
+      - "8088:8080"        # 浏览器访问 http://软路由IP:8088
+    environment:
+      - HOST_DATA_DIR=${PWD}/data   # 只用于在设置页显示数据位置
+    volumes:
+      - ./data:/data       # 箱规和唛头文件存在这里，删容器不会丢

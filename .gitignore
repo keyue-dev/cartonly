@@ -1,0 +1,42 @@
+# Dependencies, preview caches, and build output
+node_modules/
+.playwright-cli/
+/cartonly-desktop/app/
+/cartonly-desktop/dist/
+*.exe
+*.blockmap
+*.zip
+*.tgz
+*.log
+
+# Documents and runtime data
+/carton-mark/data/
+/data/
+/backup/
+db.json
+*.cartonly
+*.pdf
+
+# Local credentials and operating system files
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_ed25519
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Internal deployment, handoff, and workstation notes
+/deploy.ps1
+/AGENTS.md
+/CLAUDE.md
+/Windows开发说明.md
+/换机说明.md
+/GitHub开源步骤.md
+/carton-mark/README.md
+/carton-mark/pdfnobg.mjs

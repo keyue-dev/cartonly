@@ -1,0 +1,80 @@
+{
+  "name": "cartonly",
+  "productName": "Cartonly",
+  "version": "1.0.38",
+  "description": "Cartonly 唛头设计与打印",
+  "author": "Keyue Electric Appliance",
+  "license": "MIT",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "sync": "node scripts/sync.js",
+    "start": "npm run sync && electron .",
+    "dist:win": "npm run sync && electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.keyue.cartonly",
+    "productName": "Cartonly",
+    "copyright": "Keyue Electric Appliance",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "projects.js",
+      "preload.js",
+      "build/icon.png",
+      "app/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../LICENSE", "to": "LICENSE.Cartonly.txt" },
+      { "from": "../carton-mark/public/licenses", "to": "cartonly-licenses" }
+    ],
+    "asar": true,
+    "win": {
+      "fileAssociations": [
+        {
+          "ext": "cartonly",
+          "name": "Cartonly 唛头文件",
+          "role": "Editor"
+        }
+      ],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Cartonly-${version}-${arch}-${target}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Cartonly-${version}-便携版.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cartonly",
+      "artifactName": "Cartonly-${version}-安装程序.exe",
+      "language": "2052"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}
