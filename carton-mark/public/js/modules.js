@@ -44,20 +44,20 @@
     { title: '方框编号', cat: 'block', make: () => [
       S('rect', { w: 90, h: 52, sw: 0.5 }),
       T('{货号}', { x: 0, y: 8, w: 90, autoW: false, align: 'center', fs: 64, weight: 500, wdth: 100 }),
-      T('+86 000 0000 0000', { x: 0, y: 34, w: 90, autoW: false, align: 'center', fs: 26, weight: 500, wdth: 70 }),
+      T('{联系方式}', { x: 0, y: 34, w: 90, autoW: false, align: 'center', fs: 26, weight: 500, wdth: 70, cond: { field: '联系方式', op: 'filled' } }),
     ] },
     { title: '三角标 + 箱号', cat: 'block', make: () => [
       S('triangle', { w: 72, h: 22, sw: 0.5 }),
-      T('RF', { x: 26, y: 8, w: 20, autoW: false, align: 'center', fs: 30, weight: 500 }),
+      T('{主标记}', { x: 18, y: 8, w: 36, autoW: false, fit: true, align: 'center', fs: 30, weight: 500 }),
       T('C/NO.: {序号}', { x: 0, y: 30, w: 72, autoW: false, align: 'center', fs: 22, weight: 400, wdth: 110, ls: 0.03 }),
     ] },
     { title: '菱形标', cat: 'block', make: () => [
       S('diamond', { w: 50, h: 34, sw: 0.6 }),
-      T('AB', { x: 10, y: 10, w: 30, autoW: false, align: 'center', fs: 30, weight: 800 }),
+      T('{主标记}', { x: 10, y: 10, w: 30, autoW: false, fit: true, align: 'center', fs: 30, weight: 800 }),
     ] },
     { title: '圆圈标', cat: 'block', make: () => [
       S('ellipse', { w: 36, h: 36, sw: 0.6 }),
-      T('A', { x: 8, y: 7, w: 20, autoW: false, align: 'center', fs: 48, weight: 800 }),
+      T('{主标记}', { x: 8, y: 7, w: 20, autoW: false, fit: true, align: 'center', fs: 48, weight: 800 }),
     ] },
     { title: '反白横条', cat: 'block', make: () => [
       S('rect', { w: 88, h: 12, fill: true, sw: 0.1 }),
@@ -125,13 +125,37 @@
   ];
 
   // 整版模板（来自常用的唛头样式）
+  const a6 = { w: 148, h: 105 };
+  const markText = (text, x, y, w, fs, style) => T(text, {
+    x, y, w, fs, font: 'roboto', weight: 500, wdth: 100, lh: 1.38, ls: 0,
+    align: 'left', autoW: false, fit: true, vertical: false, color: '#000', ...style,
+  });
   M.STARTERS = [
     { title: '外箱信息', mark: { w: 100, h: 70 }, make: () => [Object.assign(M.MODULES[13].make()[0], { x: 6, y: 6 }), { type: 'barcode', x: 56, y: 46, w: 38, h: 19, rot: 0, code: '{条码}', showText: true }] },
+    { title: '基础外箱唛', mark: a6,
+      demo: { 货号: 'DEMO-A100', 数量: '48', 毛重: '12.8', 净重: '10.2', 尺寸: '42×28×26' }, make: () => [
+        markText('{唛头标题}\nITEM NO: {货号}\nQTY/CTN: {数量} PCS\nG.W: {毛重} KGS\nN.W: {净重} KGS\nMEAS: {尺寸} CM', 9.5, 7.5, 129, 31, { lh: 1.35, optionalFields: ['唛头标题'] }),
+      ] },
+    { title: '大字代码唛', mark: a6,
+      demo: { 主标记: 'XY', 货号: 'DEMO-B200', 数量: '36' }, make: () => [
+        markText('{主标记}', 10.5, 13, 127, 94, { weight: 750, align: 'center', lh: 1 }),
+        markText('ITEM NO: {货号}\nQTY: {数量} PCS', 14.5, 56, 119, 34),
+      ] },
+    { title: '菱形标唛', mark: a6,
+      demo: { 主标记: 'TEST-03', 货号: 'DEMO-C300', 数量: '18', 毛重: '9.4', 尺寸: '38×25×24' }, make: () => [
+        S('diamond', { x: 29, y: 7, w: 90, h: 32.5, sw: 1.2, color: '#000' }),
+        markText('{主标记}', 41, 16.5, 66, 27, { weight: 650, align: 'center', lh: 1 }),
+        markText('ITEM NO: {货号}\nQTY: {数量} PCS\nG.W: {毛重} KGS\nMEAS: {尺寸} CM', 16, 45, 116, 27),
+      ] },
+    { title: '双行识别唛', mark: a6, demo: { 简码: 'AB-01', 名称: '示例名称' }, make: () => [
+        markText('{简码}', 10, 27, 128, 43, { align: 'center', lh: 1.12 }),
+        markText('{名称}', 10, 55, 128, 39.5, { font: 'notosc', weight: 620, align: 'center', lh: 1.12 }),
+      ] },
     { title: '居中信息', mark: { w: 100, h: 60 }, make: () => M.MODULES[14].make().map((e) => Object.assign(e, { x: 6, y: e.y + 8 })) },
     { title: '货号 + 数量', mark: { w: 70, h: 60 }, make: () => M.MODULES[15].make().map((e) => Object.assign(e, { x: 10, y: e.y + 8 })) },
     { title: '方框编号', mark: { w: 100, h: 62 }, make: () => M.MODULES[16].make().map((e) => Object.assign(e, { x: e.x + 5, y: e.y + 5 })) },
     { title: '三角标', mark: { w: 90, h: 60 }, make: () => M.MODULES[17].make().map((e) => Object.assign(e, { x: e.x + 9, y: e.y + 8 })) },
     { title: '表格四面唛', mark: { w: 100, h: 100 }, make: () => M.tableMark() },
-    { title: '空白', mark: { w: 100, h: 70 }, make: () => [] },
+    { title: '空白', blank: true, mark: { w: 100, h: 70 }, make: () => [] },
   ];
 })();

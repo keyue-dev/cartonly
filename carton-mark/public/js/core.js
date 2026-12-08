@@ -547,7 +547,7 @@
       if (el.vertical && !el.autoW) { inner.style.width = 'max-content'; inner.style.height = el.h * tk + tu; }
       // 按片段渲染，每段可以有自己的字体、字号、字重、字宽、字距、颜色
       let segs = M.segsOf(el).map((sg) => ({ t: sg.t, st: sg.st }));
-      // 字段没内容的行：打印时整行不印；编辑画面里淡显并划掉
+      // 字段没内容的行：按设置整行跳过输出，编辑时仍显示其占位字段。
       const dropR = !ctx.raw && !ctx.showTok && el.hideEmpty !== false ? M.emptyLineRanges(el.text, ctx) : [];
       if (ctx.hl && ctx.hl.e > ctx.hl.s) {
         let p = 0; const out2 = [];
@@ -580,12 +580,14 @@
             else sp.appendChild(document.createTextNode(pt.t));
           });
         } else if (ctx.raw) sp.textContent = sg.t;
-        else if (ctx.editor && ctx.markTok) {
-          // 编辑画面：字段填出来的内容下面加一条细虚线，看得出哪些字是字段（打印不画）
+        else if (ctx.editor) {
           M.tokSplit(sg.t).forEach((pt) => {
-            const v = M.resolve(pt.t, ctx);
-            if (pt.tok && v !== pt.t) { const c = document.createElement('span'); c.className = 'mk-tokv'; c.textContent = v; sp.appendChild(c); }
-            else sp.appendChild(document.createTextNode(v));
+            const v = pt.tok ? M.resolve(pt.t, ctx) : pt.t;
+            if (!pt.tok || (v !== pt.t && !ctx.markTok)) { sp.appendChild(document.createTextNode(v)); return; }
+            const field = document.createElement('span');
+            field.className = v === pt.t ? 'mk-tok-empty' : 'mk-tokv';
+            field.textContent = v === pt.t ? M.tokBase(pt.t) : v;
+            sp.appendChild(field);
           });
         } else sp.textContent = M.resolve(sg.t, ctx);
         if (Object.keys(st).length) sp.dataset.st = JSON.stringify(st);

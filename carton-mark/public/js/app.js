@@ -9,8 +9,7 @@
   const LocalFiles = window.cartonly?.files;
   window.cartonly?.onWindowExpanded?.((expanded) => document.documentElement.classList.toggle('window-expanded', expanded));
   const DESK_PRINT = DESK && !!window.cartonly.printLabels;
-  const WINDOWS_TITLEBAR = DESK && !!window.cartonly.setTitleBarTheme;
-  if (WINDOWS_TITLEBAR) document.documentElement.classList.add('windows-titlebar');
+  if (DESK && window.cartonly.platform === 'win32') document.documentElement.classList.add('windows-titlebar');
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const TXT = (s) => {
     s = String(s);
@@ -62,8 +61,6 @@
     cutCorner: '<path d="M28 72h40M72 28v40M188 28v40M188 72h40M28 184h40M72 188v40M188 184h40M188 188v40"/><rect x="88" y="88" width="80" height="80" rx="4" opacity=".45"/>',
     cutDash: '<rect x="44" y="44" width="168" height="168" stroke-dasharray="22 18"/>',
     ruler: '<rect x="24" y="80" width="208" height="96" rx="8"/><path d="M64 80v32M104 80v48M144 80v32M184 80v48"/>',
-    sun: '<circle cx="128" cy="128" r="48"/><path d="M128 24v20M128 212v20M54 54l14 14M188 188l14 14M24 128h20M212 128h20M54 202l14-14M188 68l14-14"/>',
-    moon: '<path d="M216 152A96 96 0 1 1 104 40a80 80 0 0 0 112 112z"/>',
     settings: '<path d="M110 20h36l6 22 20 8 20-11 25 25-11 20 8 20 22 6v36l-22 6-8 20 11 20-25 25-20-11-20 8-6 22h-36l-6-22-20-8-20 11-25-25 11-20-8-20-22-6v-36l22-6 8-20-11-20 25-25 20 11 20-8z"/><circle cx="128" cy="128" r="36"/>',
     tsel: '<path d="M60 36 196 132l-62 12 38 66-26 14-38-66-48 40z"/>',
     thand: '<path d="M88 124V60a16 16 0 0 1 32 0v56M120 108V44a16 16 0 0 1 32 0v72M152 116V60a16 16 0 0 1 32 0v84c0 48-28 80-72 80-36 0-52-16-72-48l-28-46a16 16 0 0 1 28-16l20 26V84a16 16 0 0 1 32 0"/>',
@@ -238,7 +235,7 @@
   function defaultLay() { return deepMerge(BASE_LAY, cfg().lay); }
   function newDoc(starter) {
     const st = starter || M.STARTERS[0], c = cfg().mark;
-    const useDefaultSize = !starter || (st.blank ?? (st.title === '空白'));
+    const useDefaultSize = !starter || st.blank;
     const border = st.mark.border ? M.clone(st.mark.border) : { on: !!c.border, width: c.bw || 0.6, radius: 0 };
     return { id: 't' + M.uid(), name: UNTITLED, mark: { w: useDefaultSize ? c.w : st.mark.w, h: useDefaultSize ? c.h : st.mark.h, border, safe: st.mark.safe != null ? st.mark.safe : c.safe }, els: st.make().map((e) => Object.assign(e, { id: M.uid() })), lay: { ...defaultLay(), printMode: 'cartons', cartonPrint: { on: true, count: 1 } } };
   }
@@ -472,7 +469,11 @@
         try { const c = JSON.parse(localStorage.getItem('cm.cache') || 'null'); if (c) this.data = c; } catch (e2) {}
         // 未同步的修改也要体现在本机数据里
         STORE_COLLECTIONS.forEach((c) => { if (!this.data[c]) this.data[c] = {}; });
-        this.pending.forEach((p) => { if (p.op === 'put') this.data[p.coll][p.obj.id] = p.obj; else if (p.op === 'del') delete this.data[p.coll][p.id]; });
+        this.pending.forEach((p) => {
+          if (p.op === 'put') this.data[p.coll][p.obj.id] = p.obj;
+          else if (p.op === 'del' && p.builtin) this.markBuiltinDeleted(p);
+          else if (p.op === 'del') delete this.data[p.coll][p.id];
+        });
       }
       this.data.trash = Object.assign(Object.fromEntries(STORE_COLLECTIONS.map((c) => [c, {}])), this.data.trash);
       this.cache(); renderConn();
@@ -490,7 +491,10 @@
             const saved = await this.req('PUT', `api/${p.coll}/${p.obj.id}`, p.obj);
             if (this.pending.includes(p)) this.data[p.coll][p.obj.id] = saved;
           } else if (p.op === 'settings') await this.req('PUT', 'api/settings', this.data.settings);
-          else await this.req('DELETE', `api/${p.coll}/${p.id}`);
+          else {
+            await this.req('DELETE', `api/${p.coll}/${p.id}`, p.builtin ? { builtin: p.builtin, deletedAt: p.deletedAt } : undefined);
+            if (p.builtin && this.pending.includes(p)) this.markBuiltinDeleted(p);
+          }
           this.pending = this.pending.filter((op) => op !== p);
         }
         this.cache();
@@ -506,13 +510,24 @@
       this.cache();
       await this.trySync();
     },
-    async del(coll, id) {
+    markBuiltinDeleted({ coll, id, builtin, deletedAt }) {
+      if (this.data[coll][id]?.removed) return;
+      this.data.trash ||= {};
+      this.data.trash[coll] ||= {};
+      this.data.trash[coll][id] = { ...builtin, deletedAt, recoverableBuiltin: true };
+      this.data[coll][id] = { id, builtinKey: builtin.builtinKey, hidden: true, removed: true };
+    },
+    async del(coll, id, builtin) {
       if (!this.data.trash) this.data.trash = { specs: {}, templates: {}, modules: {}, starters: {} };
       if (!this.data.trash[coll]) this.data.trash[coll] = {};
-      if (this.data[coll][id]) this.data.trash[coll][id] = Object.assign(M.clone(this.data[coll][id]), { deletedAt: Date.now() });
-      delete this.data[coll][id];
+      const deletion = { op: 'del', coll, id, ...(builtin ? { builtin: M.clone(builtin), deletedAt: Date.now() } : {}) };
+      if (builtin) this.markBuiltinDeleted(deletion);
+      else {
+        if (this.data[coll][id]) this.data.trash[coll][id] = Object.assign(M.clone(this.data[coll][id]), { deletedAt: Date.now() });
+        delete this.data[coll][id];
+      }
       this.pending = this.pending.filter((p) => !(p.coll === coll && (p.obj ? p.obj.id : p.id) === id));
-      this.pending.push({ op: 'del', coll, id });
+      this.pending.push(deletion);
       this.cache();
       await this.trySync();
     },
@@ -524,6 +539,7 @@
       await this.trySync();
     },
     async restore(coll, id) {
+      await this.flush();
       const item = await this.req('POST', `api/restore/${coll}/${id}`);
       if (!this.data[coll]) this.data[coll] = {};
       this.data[coll][item.id] = item;
@@ -533,11 +549,13 @@
     },
     // 彻底删除（只能在连上软路由时做，删了就找不回）
     async purge(coll, id) {
+      await this.flush();
       await this.req('DELETE', `api/trash/${coll}/${id}`);
       if (this.data.trash && this.data.trash[coll]) delete this.data.trash[coll][id];
       this.cache();
     },
     async emptyTrash(coll) {
+      await this.flush();
       await this.req('DELETE', `api/trash/${coll}`);
       if (this.data.trash) this.data.trash[coll] = {};
       this.cache();
@@ -816,7 +834,7 @@
     return Object.assign(dataCtx(), { sn: M.serial(lay, i || 0), total: previewBoxCount(S.doc) });
   }
 
-  // 编辑画面使用当前数据，未解析的字段保留 {字段名}。
+  // 编辑画面使用当前数据，未解析的字段显示为占位文字。
   function editorCtx(extra) {
     return Object.assign(renderCtx(0), { k: S.zoom, u: 'px', editor: true, markTok: true, showTok: !!S.showTok }, extra || {});
   }
@@ -1914,7 +1932,6 @@
     cmd('导出备份', exportBackup, '', 'backup');
     cmd('打印记录', openPrintLog, '', 'print log history jilu dayin');
     cmd('导出客户确认稿…', openApprovalModal, '', 'pdf export approval queren kehu');
-    cmd(document.documentElement.dataset.theme === 'light' ? '换成深色界面' : '换成浅色界面', () => $('#btn-theme').click(), '', 'theme light dark zhuti');
     cmd('设置', () => openSettings(), '⌘,', 'settings shezhi');
     cmd('查看快捷键', () => openSettings('keys'), '', 'keys kuaijiejian');
     if (d) {
@@ -2340,8 +2357,9 @@
     M.MODULES.forEach((mod) => {
       if (mod.cat === 'field') return;
       const id = builtinId(mod), ov = saved[id];
+      if (ov?.removed) return;
       if (ov && ov.hidden && !includeHidden) return;
-      if (ov && !ov.hidden) out.push({ id, builtin: true, modified: true, title: ov.title, cat: modCat(ov.cat || mod.cat), els: ov.els, base: mod });
+      if (ov && !ov.hidden && !ov.factory) out.push({ id, builtin: true, modified: true, title: ov.title, cat: modCat(ov.cat || mod.cat), els: ov.els, base: mod });
       else out.push({ id, builtin: true, hidden: !!(ov && ov.hidden), title: mod.title, cat: mod.cat, els: null, base: mod });
     });
     Object.values(saved).filter((m) => !m.builtinKey).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
@@ -2458,9 +2476,19 @@
       requestAnimationFrame(() => prev.appendChild(modulePreview(els, prev.clientWidth || 480, 110)));
     });
   }
-  async function hideBuiltinModule(lm) {
-    await Store.put('modules', { id: lm.id, builtinKey: lm.base.cat + ':' + lm.base.title, hidden: true, title: lm.base.title, cat: lm.base.cat });
-    modCache = null; renderLeft(); toast(`已隐藏“${lm.title}”，可在列表底部“已隐藏”里找回`);
+  async function deleteLibraryItem(coll, entry, refresh) {
+    let builtin;
+    if (entry.builtin) {
+      const isModule = coll === 'modules';
+      builtin = entry.modified ? Store.data[coll][entry.id] : {
+        id: entry.id, builtinKey: isModule ? `${entry.base.cat}:${entry.base.title}` : entry.base.title,
+        title: entry.title, factory: true, els: entry.base.make(),
+        ...(isModule ? { cat: entry.cat } : { mark: entry.mark }),
+      };
+    }
+    await Store.del(coll, entry.id, builtin);
+    refresh();
+    toast(`已移到回收站：${entry.title}`);
   }
   async function resetBuiltinModule(lm) {
     // 去掉覆盖记录，回到内置样子（不进回收站）
@@ -2472,17 +2500,20 @@
     modCache = null; renderLeft(); toast(`“${lm.base.title}”已恢复默认`);
   }
 
-  // ---------- 新建唛头的模板：内置 + 自建，内置的也能改（“空白”固定不改） ----------
+  // ---------- 新建唛头的模板：内置 + 自建 ----------
   const starterId = (st) => 's-' + hashKey('starter:' + st.title);
   function libraryStarters(includeHidden) {
     const saved = Store.data.starters || {}, out = [];
     let blankOne = null;
     M.STARTERS.forEach((st) => {
-      if (st.title === '空白') { blankOne = { id: starterId(st), builtin: true, blank: true, title: st.title, mark: st.mark, els: null, base: st }; return; }
       const id = starterId(st), ov = saved[id];
+      if (ov?.removed) return;
       if (ov && ov.hidden && !includeHidden) return;
-      if (ov && !ov.hidden) out.push({ id, builtin: true, modified: true, title: ov.title, mark: ov.mark, els: ov.els, base: st });
-      else out.push({ id, builtin: true, hidden: !!(ov && ov.hidden), title: st.title, mark: st.mark, els: null, base: st });
+      const entry = ov && !ov.hidden && !ov.factory
+        ? { id, builtin: true, modified: true, title: ov.title, mark: ov.mark, els: ov.els, base: st }
+        : { id, builtin: true, hidden: !!ov?.hidden, blank: !!st.blank, title: st.title, mark: st.mark, els: null, base: st };
+      if (st.blank) blankOne = entry;
+      else out.push(entry);
     });
     Object.values(saved).filter((x) => !x.builtinKey).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
       .forEach((x) => out.push({ id: x.id, custom: true, title: x.title, mark: x.mark, els: x.els }));
@@ -2498,7 +2529,7 @@
     if (S.mode !== 'design') setMode('design');
     checkpoint();
     const c = cfg().mark, base = { border: { on: !!c.border, width: c.bw || 0.6, radius: 0 }, safe: c.safe };
-    const mark = src ? M.clone(src.mark) : Object.assign(base, M.clone(ls ? ls.mark : { w: c.w, h: c.h }));
+    const mark = src ? M.clone(src.mark) : Object.assign(base, M.clone(ls && !ls.blank ? ls.mark : { w: c.w, h: c.h }));
     const els = (src ? M.clone(src.els) : ls ? starterEls(ls) : []).map((e) => Object.assign(e, { id: M.uid() }));
     S.moduleEdit = {
       kind: 'starter', id: ls ? ls.id : null, builtin: !!(ls && ls.builtin), base: ls && ls.base,
@@ -2525,9 +2556,6 @@
     exitModuleEdit();
     toast(Store.online ? `已保存模板：${title}` : '已暂存到本机，连上软路由后自动同步');
     openNewModal();
-  }
-  async function hideBuiltinStarter(ls) {
-    await Store.put('starters', { id: ls.id, builtinKey: ls.base.title, hidden: true, title: ls.base.title });
   }
   async function resetBuiltinStarter(ls) {
     // 去掉覆盖记录，回到内置样子（不进回收站）
@@ -2785,12 +2813,12 @@
         Grid.on ? h('select', { class: 'inp inp-sm grid-spacing', title: '网格间距', 'aria-label': '网格间距', onChange: (e) => setGrid({ size: +e.target.value }) },
           (GRID_SIZES.includes(Grid.size) ? GRID_SIZES : GRID_SIZES.concat([Grid.size]).sort((a, b) => a - b)).map((v) => h('option', { value: v, selected: v === Grid.size }, `${v} mm`))) : null,
         Grid.on ? h('button', { class: 'btn btn-sm' + (Grid.snap ? ' btn-on' : ''), type: 'button', title: '拖动、调整大小时吸附到网格（按住 ⌘ 临时不吸附）', 'aria-pressed': String(Grid.snap), onClick: () => setGrid({ snap: !Grid.snap }) }, '吸附') : null,
-        h('button', { class: 'btn btn-sm' + (S.showTok ? ' btn-on' : ''), type: 'button', style: 'font-family:var(--mono);min-width:34px', title: S.showTok ? '现在显示字段名（如 {尺寸}）。点一下改回显示实际内容' : '现在显示字段的实际内容（虚线下划线的就是字段）。点一下改成显示字段名', 'aria-pressed': String(!!S.showTok), onClick: () => { if (S.editingId) endEdit(); S.showTok = !S.showTok; renderCanvas(); renderToolbar(); renderStatus(); } }, '{ }'),
+        h('button', { class: 'btn btn-icon' + (S.showTok ? ' btn-on' : ''), type: 'button', 'aria-label': '显示字段名', title: S.showTok ? '现在显示字段名（如 {尺寸}）。点一下改回显示实际内容' : '现在显示字段的实际内容（虚线下划线的就是字段）。点一下改成显示字段名', 'aria-pressed': String(!!S.showTok), onClick: () => { if (S.editingId) endEdit(); S.showTok = !S.showTok; renderCanvas(); renderToolbar(); renderStatus(); } }, ic('nfield')),
         h('div', { class: 'spacer' }),
         h('span', { class: 'vsep' }),
         h('button', { class: 'btn btn-icon' + (S.autoFit ? ' btn-on' : ''), type: 'button', 'aria-label': '适合窗口', 'aria-pressed': String(!!S.autoFit), 'data-tip': '适合窗口（⇧1）', onClick: () => fitZoom() }, ic('fit')),
         iconBtn('zout', '缩小', () => setZoom(S.zoom / 1.25)),
-        h('button', { class: 'btn btn-ghost zoom-btn', type: 'button', 'data-tip': '缩放选项（⇧1 适合窗口，⇧2 缩放到选中）', 'aria-haspopup': 'menu', onClick: (e) => zoomMenu(e.currentTarget), style: 'width:66px' }, Math.round((S.zoom / PXMM) * 100) + '%', h('span', { class: 'caret' })),
+        h('button', { class: 'btn zoom-btn', type: 'button', 'data-tip': '缩放选项（⇧1 适合窗口，⇧2 缩放到选中）', 'aria-haspopup': 'menu', onClick: (e) => zoomMenu(e.currentTarget) }, Math.round((S.zoom / PXMM) * 100) + '%', h('span', { class: 'caret' })),
         iconBtn('zin', '放大', () => setZoom(S.zoom * 1.25)),
       );
       tb.querySelectorAll('button[title*="对齐"], button[title*="居中"], button[title*="等距"], button[title^="旋转"]').forEach((b) => {
@@ -2903,11 +2931,11 @@
               ['重命名', () => renameModule(lm, b.querySelector('.mod-t-n'))],
               lm.custom ? ['复制一份', () => duplicateModule(lm)] : null,
               lm.modified ? ['恢复默认样子', () => { if (confirm(`把“${lm.title}”恢复成默认样子？你的修改会丢掉。`)) resetBuiltinModule(lm); }] : null,
-              lm.builtin ? ['从列表隐藏', () => hideBuiltinModule(lm)] : ['删除', async () => { await Store.del('modules', lm.id); modCache = null; renderLeft(); toast('已移到回收站，可以在下面的回收站里恢复'); }, 'danger'],
-            ]));
+              ['删除', () => deleteLibraryItem('modules', lm, () => { modCache = null; renderLeft(); }), 'danger'],
+            ], '模块操作 · ' + lm.title));
             const b = h('div', { class: 'mod', role: 'button', tabindex: '0', draggable: 'true', title: lm.title,
               onClick: (e) => { if (e.target.closest('.mod-acts') || e.target.closest('input') || e.detail > 1) return; insertModule({ make: () => modEls(lm) }); },
-              onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); insertModule({ make: () => modEls(lm) }); } } },
+              onKeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); insertModule({ make: () => modEls(lm) }); } } },
               prev, acts, h('span', { class: 'mod-t' }, h('span', { class: 'mod-t-n' }, lm.title), lm.modified ? h('span', { class: 'mod-tag' }, '已改') : null));
             b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-module', lm.id); });
             makeSortable(b, 'mod', lm.id, catId, 'x', async (from, to, after) => {
@@ -2924,7 +2952,9 @@
         const hidMods = libraryModules(true).filter((x) => x.hidden), hidFl = allFieldLines(true).filter((x) => x.hidden);
         if (hidMods.length || hidFl.length) {
           const hl = h('div', { class: 'list', style: 'gap:4px' });
-          hidMods.forEach((lm) => hl.appendChild(h('div', { class: 'row-item', style: 'cursor:default' }, h('span', { class: 'kind' }, '模块'), h('div', { class: 'row-main' }, h('span', { class: 'row-t' }, lm.title)), h('button', { class: 'btn btn-sm', type: 'button', onClick: () => resetBuiltinModule(lm) }, '找回'))));
+          hidMods.forEach((lm) => hl.appendChild(h('div', { class: 'row-item', style: 'cursor:default' }, h('span', { class: 'kind' }, '模块'), h('div', { class: 'row-main' }, h('span', { class: 'row-t' }, lm.title)),
+            h('button', { class: 'btn btn-sm', type: 'button', onClick: () => resetBuiltinModule(lm) }, '找回'),
+            h('button', { class: 'btn btn-sm btn-danger', type: 'button', onClick: () => deleteLibraryItem('modules', lm, () => { modCache = null; renderLeft(); }) }, '删除'))));
           hidFl.forEach((fl) => hl.appendChild(h('div', { class: 'row-item', style: 'cursor:default' }, h('span', { class: 'kind' }, '字段行'), h('div', { class: 'row-main' }, h('span', { class: 'row-t' }, fl.orig.label)), h('button', { class: 'btn btn-sm', type: 'button', onClick: async () => { await setFlOverride(fl.key, null); renderLeft(); } }, '找回'))));
           modCache.appendChild(h('div', { class: 'sec' }, h('span', { class: 'lbl' }, `已隐藏（${hidMods.length + hidFl.length}）`), hl));
         }
@@ -3117,7 +3147,7 @@
   let trashOpen = { specs: false, templates: false, modules: false, starters: false };
   function trashSection(coll, redraw, expanded = false) {
     const again = () => { if (redraw) redraw(); else renderLeft(); };
-    const items = Object.values((Store.data.trash || {})[coll] || {}).filter((x) => !x.builtinKey && (Date.now() - (x.deletedAt || 0)) < TRASH_DAYS * 86400000).sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+    const items = Object.values((Store.data.trash || {})[coll] || {}).filter((x) => (!x.builtinKey || x.recoverableBuiltin) && (Date.now() - (x.deletedAt || 0)) < TRASH_DAYS * 86400000).sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
     const sec = h('div', { class: 'sec' });
     if (!expanded) sec.appendChild(h('button', { class: 'btn btn-ghost', type: 'button', style: 'justify-content:space-between', 'aria-expanded': String(trashOpen[coll]), onClick: () => { trashOpen[coll] = !trashOpen[coll]; if (coll === 'modules') modCache = null; again(); } },
       h('span', null, `回收站（${items.length}）`), ic(trashOpen[coll] ? 'up' : 'down')));
@@ -3843,7 +3873,7 @@
     const doc = newDoc(starter);
     if (S.home && HOME.view === 'folder') doc.folderId = HOME.folder;
     closeModal();
-    startDocument(doc, true);
+    startDocument(doc, true, { panel: starter.blank ? 'elements' : 'layers' });
   }
   function openNewModal() {
     if (moduleBlocked()) return;
@@ -3865,38 +3895,38 @@
           const name = `${ls.title} · ${d0.mark.w}×${d0.mark.h}`;
           if (query && !normalizeSearch(name).includes(query)) return;
           const prev = h('span', { class: 'mod-prev', 'aria-hidden': 'true' });
-          const acts = ls.blank ? null : h('div', { class: 'mod-acts' },
+          const acts = h('div', { class: 'mod-acts' },
             iconBtn('edit', '编辑模板 · ' + ls.title, () => editStarterFromPicker(ls, null), 'btn-sm'),
-            ls.modified ? h('button', { class: 'btn btn-sm btn-icon', type: 'button', title: '恢复默认样子', onClick: async () => { if (!confirm(`把“${ls.title}”恢复成默认样子？你的修改会丢掉。`)) return; await resetBuiltinStarter(ls); draw(); toast(`“${ls.base.title}”已恢复默认`); } }, ic('undo')) : null,
-            ls.builtin
-              ? h('button', { class: 'btn btn-sm btn-icon', type: 'button', title: '从列表隐藏（可找回）', onClick: async () => { await hideBuiltinStarter(ls); draw(); toast(`已隐藏“${ls.title}”，可在下方找回`); } }, ic('eyeoff'))
-              : h('button', { class: 'btn btn-sm btn-icon', type: 'button', title: '删除（移到回收站）', onClick: async () => { if (!confirm(`删除模板“${ls.title}”？可在下方回收站恢复。`)) return; await Store.del('starters', ls.id); draw(); toast('已移到回收站'); } }, ic('trash')));
+            iconBtn('trash', '删除模板 · ' + ls.title, () => deleteLibraryItem('starters', ls, draw), 'btn-sm'));
           grid.appendChild(h('div', { class: 'mod template-card' },
             h('button', { class: 'template-choose', type: 'button', onClick: () => startFromTemplate(st) },
-              prev, h('span', { class: 'mod-t' }, name, ls.modified ? h('span', { class: 'mod-tag' }, '已改') : ls.custom ? h('span', { class: 'mod-tag' }, '自建') : null)),
+              prev, h('span', { class: 'mod-t' }, name)),
             acts));
           requestAnimationFrame(() => {
             if (!prev.isConnected || !prev.clientWidth) return;
             // 用和“新建”完全相同的方式生成，预览才和新建出来的一样
             const d = d0, mk = d.mark;
-            const k = Math.min((prev.clientWidth - 10) / mk.w, 80 / mk.h);
+            const k = Math.min((prev.clientWidth - 10) / mk.w, (prev.clientHeight - 8) / mk.h);
             const pg = h('span', { class: 'template-preview-paper', style: `width:${mk.w * k}px;height:${mk.h * k}px` });
             prev.appendChild(pg);
-            const ns = M.renderMark(d, { ...dataCtx(null, d), sn: M.serial(d.lay, 0), total: 1, k, u: 'px', editor: true, preview: true }, pg);
+            const demo = !ls.modified && ls.base?.demo;
+            const ns = M.renderMark(d, { ...dataCtx(null, d), ...(demo ? { vars: demo } : {}), sn: M.serial(d.lay, 0), total: 1, k, u: 'px', editor: true, preview: true }, pg);
             M.measureText(d, ns, k);
+            M.fitTexts(pg);
           });
         });
-        if (!grid.children.length) add(grid, h('div', { class: 'template-empty' }, h('p', { class: 'cap', role: 'status' }, '没有匹配的模板'),
-          h('button', { class: 'btn btn-sm', type: 'button', onClick: () => { search.value = ''; draw(); search.focus(); } }, '清除搜索')));
+        if (!grid.children.length) add(grid, h('div', { class: 'template-empty' }, h('p', { class: 'cap', role: 'status' }, query ? '没有匹配的模板' : '还没有模板'),
+          query ? h('button', { class: 'btn btn-sm', type: 'button', onClick: () => { search.value = ''; draw(); search.focus(); } }, '清除搜索') : null));
         // 已隐藏的内置模板
         const hid = libraryStarters(true).filter((x) => x.hidden);
         if (hid.length) {
           const hl = h('div', { class: 'list', style: 'gap:4px' });
           hid.forEach((ls) => hl.appendChild(h('div', { class: 'row-item', style: 'cursor:default' }, h('span', { class: 'kind' }, '模板'), h('div', { class: 'row-main' }, h('span', { class: 'row-t' }, ls.title)),
-            h('button', { class: 'btn btn-sm', type: 'button', onClick: async () => { await resetBuiltinStarter(ls); draw(); } }, '找回'))));
+            h('button', { class: 'btn btn-sm', type: 'button', onClick: async () => { await resetBuiltinStarter(ls); draw(); } }, '找回'),
+            h('button', { class: 'btn btn-sm btn-danger', type: 'button', onClick: () => deleteLibraryItem('starters', ls, draw) }, '删除'))));
           add(maintenance, h('div', { class: 'sec' }, h('span', { class: 'lbl' }, `已隐藏（${hid.length}）`), hl));
         }
-        // 删除的自建模板（回收站）
+        // 已删除的模板（回收站）
         const tsec = trashSection('starters', draw);
         if (Object.keys((Store.data.trash || {}).starters || {}).length) add(maintenance, tsec);
         if (m.open && !hadSearchFocus && !m.contains(document.activeElement)) search.focus({ preventScroll: true });
@@ -4025,6 +4055,13 @@
     syncModeView();
   }
 
+  const fileNameSegments = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+  function fileTabLabel(name) {
+    const suffixStart = [...fileNameSegments.segment(name)].at(-5)?.index ?? 0;
+    const prefix = name.slice(0, suffixStart), suffix = name.slice(suffixStart);
+    return h('span', { class: 'file-tab-label', 'aria-hidden': 'true' },
+      h('span', { class: 'file-tab-prefix' }, prefix), h('span', { class: 'file-tab-suffix' }, suffix));
+  }
   let tabsRenderKey = '';
   function renderFileTabs() {
     const selected = S.home ? null : S.activeFile;
@@ -4038,9 +4075,10 @@
     list.replaceChildren(...opened.map((tab) => {
       const name = fileName(tab.doc), on = selected === tab.id;
       return h('div', { class: 'file-tab' + (on ? ' on' : '') },
-        h('button', { class: 'file-tab-main', type: 'button', role: 'tab', title: tab.project?.path || name,
-          'aria-selected': String(on), 'data-file-tab': tab.id, onClick: () => focusFileTab(tab.id) },
-          ic('document'), h('span', null, name), tab.draftText ? h('span', { class: 'file-tab-dot', 'aria-label': '未保存', title: '有未保存的修改' }) : null),
+        h('button', { class: 'file-tab-main', type: 'button', role: 'tab', 'aria-label': name,
+          'aria-description': tab.draftText ? '有未保存的修改' : null,
+          'data-tip': tab.project?.path || name, 'aria-selected': String(on), 'data-file-tab': tab.id, onClick: () => focusFileTab(tab.id) },
+          ic('document'), fileTabLabel(name), tab.draftText ? h('span', { class: 'file-tab-dot', 'aria-hidden': 'true', title: '有未保存的修改' }) : null),
         h('button', { class: 'file-tab-close', type: 'button', title: '关闭 ' + name, 'aria-label': '关闭 ' + name,
           onClick: () => closeFileTab(tab) }, '×'));
     }));
@@ -4217,8 +4255,8 @@
     if (files.has(t.id)) { activateTab(t.id); return; }
     startDocument(M.clone(Store.data.templates[t.id] || t), false);
   }
-  function startDocument(doc, fresh) {
-    const tab = makeFileTab(doc, '');
+  function startDocument(doc, fresh, state) {
+    const tab = makeFileTab(doc, '', state);
     if (!fresh) tab.savedSnap = tab.lastSnap;
     files.set(doc.id, tab);
     persistDraft(tab, tab.lastSnap);
@@ -5519,7 +5557,7 @@
       source.groups.forEach((group) => group.faces.forEach(({b, i}) => {
         const ctx = { ...itemCtx(source, i, group), sn: M.serial(source.lay, group.start), total: group.total };
         const nm = prefix + (source.doc.boards.length > 1 ? b.name + '：' : '');
-        const vis = b.els.filter((e) => !e.hidden);
+        const vis = b.els.filter((e) => !e.hidden && M.condOK(e, ctx));
         if (!boardHasContent(b)) push({ lv: 'warn', msg: `${nm || '唛头'}还没有内容`, bi: i, fix: 'content' });
         const mk = b.mark, sf = +mk.safe || 0;
         vis.forEach((el) => {
@@ -5540,14 +5578,15 @@
               if (dpi < 150) push(Object.assign({ lv: 'warn', msg: `${nm}图片分辨率只有约 ${Math.round(dpi)} dpi，印出来会发虚（建议 200 以上）` }, go));
             }
           }
+          const optionalFields = el.type === 'text' && el.hideEmpty !== false && Array.isArray(el.optionalFields) ? el.optionalFields : [];
+          const empty = [...new Set(elementTokens(el))].filter((t) => M.isEmptyTok(t, ctx) && !optionalFields.includes(M.tokBase(t)));
           if (!ctx.spec) {
-            const missing = [...new Set(elementTokens(el).filter((t) => M.isEmptyTok(t, ctx)).map(M.tokBase))];
+            const missing = [...new Set(empty.map(M.tokBase))];
             if (missing.length) push({ lv: 'bad', msg: `${nm}${missing.join('、')}待填写`, bi: i, fix: 'content', field: missing[0] });
             return;
           }
           const tag = `【${specName(ctx.spec)}】`;
           if (el.type === 'text') {
-            const empty = [...new Set((el.text || '').match(TOK_RE) || [])].filter((t) => M.isEmptyTok(t, ctx));
             if (empty.length) {
               const hide = el.hideEmpty !== false;
               push({ ...go, lv: hide ? 'warn' : 'bad', msg: `${tag}${nm}${empty.map(M.tokBase).join('、')}待填写，${hide ? '对应行会跳过' : '将印出占位符'}`, fix: 'content', field: M.tokBase(empty[0]) });
@@ -5560,7 +5599,6 @@
             const d = M.resolve(el.data || '', ctx);
             if ((d.match(TOK_RE) || []).some((t) => M.isEmptyTok(t, ctx))) push(Object.assign({ lv: 'bad', msg: `${tag}${nm}二维码里有字段没有内容` }, go));
           } else if (el.type === 'table') {
-            const empty = [...new Set(tableText(el).match(TOK_RE) || [])].filter((t) => M.isEmptyTok(t, ctx));
             if (empty.length) push(Object.assign({ lv: 'warn', msg: `${tag}${nm}表格里 ${empty.join(' ')} 没有内容，那一格会空着` }, go));
           }
         });
@@ -6170,6 +6208,56 @@
     }
     return h('label', { class: 'field print-number' }, compact ? null : h('span', { class: 'lbl' }, label), field);
   }
+  function printReadout(label, prefix) {
+    return h('output', { class: 'print-readout', 'aria-label': label },
+      h('span', { class: 'print-readout-prefix', 'aria-hidden': 'true' }, prefix),
+      h('span', { class: 'print-readout-value' }));
+  }
+  function printPaperControls(getLayout, onChange, id) {
+    const getSize = () => printPaperSize(getLayout()).map(M.r2);
+    const apply = (change, continuous = false) => { onChange(change, continuous); sync(); };
+    const presets = h('div', { class: 'chips print-paper-presets', role: 'group', 'aria-label': '纸张规格' }, PAPERS.map((paper) => h('button', {
+      class: 'chip', type: 'button', 'data-paper': paper.id,
+      onClick: () => apply(paper.id === 'custom' ? { paper: paper.id } : { paper: paper.id, pw: paper.w, ph: paper.h }),
+    }, paper.t)));
+    const orientations = [['landscape', '横向', '横向', 'pgLand'], ['portrait', '竖向', '竖向', 'pgPort']];
+    const direction = seg(orientations, getLayout().orient, (orient) => apply({ orient }), '纸张方向');
+    const dimensions = [['纸宽 mm', 'W'], ['纸高 mm', 'H']];
+    const fixed = h('div', { class: 'grid2' }, dimensions.map(([label, prefix]) => printReadout(label, prefix)));
+    const custom = h('div', { class: 'grid2' }, dimensions.map(([label, pre], axis) => printNumber(label, () => getSize()[axis], (value) => {
+      const size = getSize();
+      size[axis] = M.r2(value);
+      const [pw, ph] = size;
+      const orient = pw === ph ? getLayout().orient : pw > ph ? 'landscape' : 'portrait';
+      apply({ pw, ph, orient, paper: 'custom' }, true);
+    }, { min: 20, step: 0.1, pre, compact: true })));
+    const readouts = fixed.querySelectorAll('.print-readout-value'), inputs = custom.querySelectorAll('input');
+    function sync() {
+      const layout = getLayout();
+      const size = getSize();
+      fixed.hidden = layout.paper === 'custom';
+      custom.hidden = !fixed.hidden;
+      [...presets.children].forEach((button) => {
+        const selected = button.dataset.paper === layout.paper;
+        button.classList.toggle('chip-on', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+      [...direction.children].forEach((button, index) => {
+        const selected = orientations[index][0] === layout.orient;
+        button.classList.toggle('on', selected);
+        button.setAttribute('aria-checked', String(selected));
+        button.tabIndex = selected ? 0 : -1;
+      });
+      size.forEach((value, index) => {
+        readouts[index].textContent = value;
+        if (document.activeElement !== inputs[index]) inputs[index].value = value;
+      });
+    }
+    sync();
+    return h('section', { id, class: 'sec print-settings-section print-paper-controls', tabindex: id ? -1 : null, 'aria-label': '纸张' },
+      h('div', { class: 'sec-h' }, h('span', { class: 'title' }, '纸张'), h('span', { class: 'cap' }, 'mm')),
+      presets, direction, fixed, custom);
+  }
   function printBoardRows(doc) {
     return h('div', { class: 'list print-board-list' }, doc.boards.map((b, i) => {
       const spec = b.data ? boardSpec(b, doc) : null;
@@ -6216,24 +6304,10 @@
       if (refit) fitSheetZoom(next);
       renderSheets(next, false); renderStatus(); renderRight(); checkpoint();
     };
-    const paperPresets = h('div', { class: 'chips print-paper-presets', 'aria-label': '纸张规格' }, PAPERS.map((p) => h('button', {
-      class: 'chip', type: 'button', 'data-paper': p.id,
-      onClick: () => {
-        L.paper = p.id;
-        if (p.id !== 'custom') { L.pw = p.w; L.ph = p.h; }
-        relayout(true);
-        body.querySelector(`[data-paper="${p.id}"]`)?.focus({ preventScroll: true });
-      },
-    }, p.t)));
-    const direction = seg([['landscape', '横向', '横向', 'pgLand'], ['portrait', '竖向', '竖向', 'pgPort']], L.orient, (v) => { L.orient = v; relayout(true); }, '纸张方向');
-    const resizePaper = (axis, value) => {
-      const size = printPaperSize(L);
-      size[axis] = M.r2(value);
-      [L.pw, L.ph] = size;
-      if (L.pw !== L.ph) L.orient = L.pw > L.ph ? 'landscape' : 'portrait';
-      L.paper = 'custom';
-      refresh(true);
-    };
+    const paper = printPaperControls(() => L, (change, continuous) => {
+      Object.assign(L, change);
+      refresh(true, !continuous);
+    }, 'print-paper');
     const fitting = L.mode === 'grid' && L.fit;
     const carryScale = () => { if (fitting && plan.scale > 0) L.scale = plan.scale * 100; };
     const scaleOptions = L.mode === 'grid' ? seg([['fit', '适配格子'], ['fixed', '固定比例']], fitting ? 'fit' : 'fixed', (v) => {
@@ -6242,10 +6316,7 @@
       L.fit = v === 'fit';
       relayout();
     }, '打印尺寸') : null;
-    const readout = (label, prefix) => h('output', { class: 'print-readout', 'aria-label': label },
-      h('span', { class: 'print-readout-prefix', 'aria-hidden': 'true' }, prefix), h('span', { class: 'print-readout-value' }));
-    const paperWidth = readout('纸宽 mm', 'W'), paperHeight = readout('纸高 mm', 'H');
-    const fitScale = readout('适配比例', ic('scale'));
+    const fitScale = printReadout('适配比例', ic('scale'));
     const scaleField = fitting ? fitScale : printNumber('打印比例 %', () => M.r1(+L.scale || 100), (v) => { L.fit = false; L.scale = v; refresh(); }, { min: 5, step: 0.1, icon: 'scale', compact: true });
     const original = h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': '100% 原尺寸', 'data-tip': '100% 原尺寸', onClick: () => {
       L.fit = false; L.scale = 100; relayout();
@@ -6254,30 +6325,13 @@
       obj[key] = opt.round ? Math.round(value) : value;
       refresh();
     }, opt);
-    const syncChoices = (group, choices, value) => {
-      [...group.children].forEach((button, i) => {
-        const on = choices[i] === value;
-        button.classList.toggle('on', on);
-        button.setAttribute('aria-checked', String(on));
-        button.tabIndex = on ? 0 : -1;
-      });
-    };
     function updateLabels() {
       summary.textContent = printSummary(plan, false);
       summary.classList.toggle('is-error', !!plan.err);
       preview.disabled = !!plan.err;
       overflow.hidden = !plan.overflow;
-      const [paperW, paperH] = printPaperSize(L);
-      paperWidth.querySelector('.print-readout-value').textContent = M.r2(paperW);
-      paperHeight.querySelector('.print-readout-value').textContent = M.r2(paperH);
       fitScale.querySelector('.print-readout-value').textContent = plan.scale > 0 ? `${M.r1(plan.scale * 100)}%` : '—';
       original.setAttribute('aria-pressed', String(!fitting && +L.scale === 100));
-      syncChoices(direction, ['landscape', 'portrait'], L.orient);
-      [...paperPresets.children].forEach((button) => {
-        const on = L.paper === button.dataset.paper;
-        button.classList.toggle('chip-on', on);
-        button.setAttribute('aria-pressed', String(on));
-      });
       body.querySelectorAll('.print-board-output').forEach((node) => {
         const board = doc.boards[+node.dataset.printBoard];
         if (!plan.sources[0].counts.get(board.id)) { node.textContent = '本次不打印'; return; }
@@ -6305,11 +6359,12 @@
       }
       checkHost.replaceChildren(preflightSection(plan));
     }
-    function refresh(refit = false) {
+    function refresh(refit = false, immediate = false) {
       plan = computeLayout();
       if (refit) fitSheetZoom(plan);
       renderSheets(plan, false); renderToolbar(); renderStatus(); updateLabels();
-      if (!document.body.classList.contains('scrubbing')) checkpointSoon();
+      if (immediate) checkpoint();
+      else if (!document.body.classList.contains('scrubbing')) checkpointSoon();
     }
     const cartons = () => cartonSetup(plan.sources[0]);
     const editCartons = () => editCartonPrint(plan.sources[0]);
@@ -6359,13 +6414,7 @@
       cartonSettings,
       checkHost,
       boardSection,
-      h('section', { id: 'print-paper', class: 'sec print-settings-section', tabindex: -1, 'aria-label': '纸张' },
-        h('div', { class: 'sec-h' }, h('span', { class: 'title' }, '纸张'), h('span', { class: 'cap' }, 'mm')),
-        paperPresets, direction,
-        h('div', { class: 'grid2' }, L.paper === 'custom' ? [
-          printNumber('纸宽 mm', () => printPaperSize(L)[0], (v) => resizePaper(0, v), { min: 20, step: 0.1, pre: 'W', compact: true }),
-          printNumber('纸高 mm', () => printPaperSize(L)[1], (v) => resizePaper(1, v), { min: 20, step: 0.1, pre: 'H', compact: true }),
-        ] : [paperWidth, paperHeight])),
+      paper,
       h('section', { id: 'print-scale', class: 'sec print-settings-section', tabindex: -1, 'aria-label': '排列与缩放' },
         h('span', { class: 'title' }, '排列与缩放'),
         seg([['grid', '指定行列'], ['auto', '按尺寸排满']], L.mode, (v) => { if (v !== L.mode) { carryScale(); L.mode = v; relayout(); } }, '排列方式'),
@@ -6768,7 +6817,7 @@
     const copies = h('input', { class: 'inp', type: 'number', min: 1, max: 999, step: 1, value: 1, required: true });
     const rangeError = h('span', { id: 'print-range-error', class: 'cap print-preview-status', role: 'status' });
     const range = h('input', { class: 'inp', type: 'text', placeholder: '全部，或填写 1-3,5', 'aria-label': '页码', 'aria-describedby': rangeError.id,
-      onInput: () => { range.removeAttribute('aria-invalid'); rangeError.textContent = ''; } });
+      onInput: () => { if (range.hasAttribute('aria-invalid')) validateRange(); } });
     const previous = h('button', { type: 'button', class: 'btn', onClick: () => scrollToPage(index - 1) }, '上一页');
     const next = h('button', { type: 'button', class: 'btn', onClick: () => scrollToPage(index + 1) }, '下一页');
     const pagination = h('div', { class: 'print-preview-pages' }, previous, count, next);
@@ -6839,6 +6888,7 @@
       } else index = Math.min(index, next.pages - 1);
       papers.clear(); stack.replaceChildren();
       status.textContent = '';
+      if (range.hasAttribute('aria-invalid')) validateRange();
       renderJob(); fitPaper();
     }
     function fitPaper() {
@@ -6893,16 +6943,24 @@
       }
     }
 
+    function validateRange() {
+      try {
+        const ranges = printPageRanges(range.value, plan.pages);
+        range.removeAttribute('aria-invalid');
+        rangeError.textContent = '';
+        return ranges;
+      } catch (error) {
+        range.setAttribute('aria-invalid', 'true');
+        if (rangeError.textContent !== error.message) rangeError.textContent = error.message;
+        return null;
+      }
+    }
     async function submit(exporting) {
       if ((exporting ? savePDF : send).disabled) return;
       status.textContent = '';
       if (!exporting && DESK_PRINT && !copies.reportValidity()) return;
-      let pageRanges;
-      try {
-        pageRanges = DESK_PRINT && printPageRanges(range.value, plan.pages) || undefined;
-      } catch (error) {
-        range.setAttribute('aria-invalid', 'true');
-        rangeError.textContent = error.message;
+      const pageRanges = DESK_PRINT ? validateRange() : undefined;
+      if (pageRanges === null) {
         range.focus();
         return;
       }
@@ -7054,7 +7112,7 @@
       const sample = h('div', { class: 'set-sample' });
       const drawSample = () => {
         sample.innerHTML = '';
-        const el = M.newText('ITEM NO.: KM-1599\n中国制造 MADE IN CHINA', {});
+        const el = M.newText('ITEM NO.: DEMO-A100\n中国制造 MADE IN CHINA', {});
         const n = M.renderEl(Object.assign(el, { id: 'sample' }), { k: 3.2, u: 'px', editor: false, noTextScale: true });
         n.style.position = 'relative'; n.style.left = '0'; n.style.top = '0'; n.style.width = 'auto'; n.style.height = 'auto';
         n._inner.style.position = 'relative';
@@ -7085,12 +7143,9 @@
         h('div', { class: 'row wrap' },
           h('button', { class: 'btn', type: 'button', onClick: () => { const cur = M.clone(S.doc.lay); layoutKeys.forEach((k) => cur[k] != null && set(k, cur[k])); redraw(); toast('已把当前唛头的排版设置存为默认'); } }, '把当前唛头的排版设置存为默认'),
           h('button', { class: 'btn', type: 'button', onClick: () => { const preset = defaultLay(); layoutKeys.forEach((k) => { S.doc.lay[k] = preset[k]; }); checkpoint(); toast('已把默认排版套用到当前唛头'); } }, '把默认值套用到当前唛头')),
-        h('div', { class: 'sec' }, h('span', { class: 'lbl' }, '纸张'),
-          h('div', { class: 'chips' }, PAPERS.map((p) => h('button', { class: 'chip' + (L.paper === p.id ? ' chip-on' : ''), type: 'button', onClick: () => { set('paper', p.id); if (p.id !== 'custom') { set('pw', p.w); set('ph', p.h); } redraw(); } }, p.t))),
-          h('div', { class: 'grid2' },
-            numInput('纸宽', () => cfg().lay.pw, (v) => { set('pw', Math.max(20, v)); set('paper', 'custom'); }, { pre: 'W', step: 1, scrub: 0.25 }),
-            numInput('纸高', () => cfg().lay.ph, (v) => { set('ph', Math.max(20, v)); set('paper', 'custom'); }, { pre: 'H', step: 1, scrub: 0.25 })),
-          seg([['landscape', '', '横向', 'pgLand'], ['portrait', '', '竖向', 'pgPort']], L.orient, (v) => { set('orient', v); redraw(); }, '纸张方向')),
+        printPaperControls(() => cfg().lay, (change) => {
+          Object.entries(change).forEach(([key, value]) => set(key, value));
+        }),
         h('div', { class: 'sec' }, h('span', { class: 'lbl' }, '页边距 mm'),
           h('div', { class: 'grid4' }, [['t', '上', 'marginTop'], ['r', '右', 'marginRight'], ['b', '下', 'marginBottom'], ['l', '左', 'marginLeft']].map(([k, t, icon]) => numInput(t, () => cfg().lay.margin[k], (v) => set('margin.' + k, Math.max(0, v)), { step: 0.5, min: 0, scrub: 0.1, icon }))),
           h('div', { class: 'grid2' },
@@ -7162,7 +7217,7 @@
       const n = (o) => Object.keys(o || {}).length, tr = Store.data.trash || {};
       return h('div', { class: 'set-body' },
         h('div', { class: 'grid3 set-counts' },
-          [['箱规', n(Store.data.specs), n(tr.specs)], LocalFiles ? ['自建模板', n(Store.data.starters), n(tr.starters)] : ['唛头文件', n(Store.data.templates), n(tr.templates)], ['自建模块', Object.values(Store.data.modules || {}).filter((x) => !x.builtinKey).length, Object.values(tr.modules || {}).filter((x) => !x.builtinKey).length]].map(([t, a, b]) =>
+          [['箱规', n(Store.data.specs), n(tr.specs)], LocalFiles ? ['自建模板', libraryStarters().filter((x) => x.custom).length, n(tr.starters)] : ['唛头文件', n(Store.data.templates), n(tr.templates)], ['自建模块', Object.values(Store.data.modules || {}).filter((x) => !x.builtinKey).length, Object.values(tr.modules || {}).filter((x) => !x.builtinKey).length]].map(([t, a, b]) =>
             h('div', null, h('div', { class: 'cap' }, t), h('div', { class: 'fact-v' }, a), h('div', { class: 'cap' }, `回收站 ${b}`)))),
         h('div', { class: 'sec' }, h('span', { class: 'lbl' }, '保存位置'), info),
         h('div', { class: 'sec' }, h('span', { class: 'lbl' }, '备份'),
@@ -7451,7 +7506,7 @@
   $('#home-new').prepend(ic('plus'));
   $('#home-new').addEventListener('click', () => { if (S.doc) openNewModal(); });
   $('#home-blank').prepend(ic('document'));
-  $('#home-blank').addEventListener('click', () => { if (S.doc) startFromTemplate(M.STARTERS.find((starter) => starter.title === '空白')); });
+  $('#home-blank').addEventListener('click', () => { if (S.doc) startFromTemplate(M.STARTERS.find((starter) => starter.blank)); });
   $('#home-open').prepend(ic('nfile'));
   $('#home-open').addEventListener('click', () => { if (S.doc) chooseProject(); });
   $('#home-search').addEventListener('input', (e) => { HOME.query = e.target.value; renderHomeFiles(); });
@@ -7460,25 +7515,6 @@
     localLibrary.recentView = localLibrary.recentView === 'cards' ? 'list' : 'cards';
     persistLocalLibrary(); renderLocalHomeFiles();
   });
-  // 浅色 / 深色主题（记在这台电脑上）
-  const themeButton = $('#btn-theme');
-  const sunIcon = ic('sun'), moonIcon = ic('moon');
-  sunIcon.classList.add('theme-sun');
-  moonIcon.classList.add('theme-moon');
-  themeButton.append(sunIcon, moonIcon);
-
-  function syncThemeButton() {
-    const light = document.documentElement.dataset.theme === 'light';
-    themeButton.setAttribute('data-tip', light ? '换成深色界面' : '换成浅色界面');
-    if (WINDOWS_TITLEBAR) window.cartonly.setTitleBarTheme(light).catch(() => {});
-  }
-  themeButton.addEventListener('click', () => {
-    const light = document.documentElement.dataset.theme !== 'light';
-    if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
-    try { localStorage.setItem('cm.theme', light ? 'light' : 'dark'); } catch (e) { /* 无痕模式 */ }
-    syncThemeButton(); hideTip(); drawRulers();
-  });
-  syncThemeButton();
   $('#btn-filemenu').addEventListener('click', (e) => popMenu(e.currentTarget, [
     ['新建唛头…', () => openNewModal()],
     ['打开文件…', chooseProject],

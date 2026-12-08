@@ -171,6 +171,21 @@ async function api(method, parts, requestBody) {
       if (coll === 'folders' && Object.values(db.templates).some((doc) => doc.folderId === id)) {
         return json({ error: '文件夹里还有唛头' }, 409);
       }
+      const deletion = await readBody(requestBody);
+      const builtin = deletion?.builtin;
+      if (builtin) {
+        if (!['starters', 'modules'].includes(coll) || builtin.id !== id || typeof builtin.builtinKey !== 'string' || !builtin.builtinKey) {
+          return json({ error: '内置项目不正确' }, 400);
+        }
+        if (db[coll][id]?.removed) return json({ ok: true });
+        const deletedAt = Number.isFinite(deletion.deletedAt) ? Math.min(deletion.deletedAt, Date.now()) : Date.now();
+        dailyBackup();
+        db.trash[coll][id] = { ...builtin, deletedAt, recoverableBuiltin: true };
+        // 永久删除或回收站过期后继续保留编号，防止内置项目重新出现。
+        db[coll][id] = { id, builtinKey: builtin.builtinKey, hidden: true, removed: true };
+        await save();
+        return json({ ok: true });
+      }
       // 删除只是移到回收站，可以随时恢复
       dailyBackup();
       if (db[coll][id]) db.trash[coll][id] = Object.assign({}, db[coll][id], { deletedAt: Date.now() });
@@ -194,6 +209,7 @@ async function api(method, parts, requestBody) {
     const item = db.trash[id][parts[3]];
     if (!item) return json({ error: '回收站里没有这一项' }, 404);
     delete item.deletedAt;
+    delete item.recoverableBuiltin;
     item.updatedAt = Date.now();
     db[id][item.id] = item;
     delete db.trash[id][parts[3]];

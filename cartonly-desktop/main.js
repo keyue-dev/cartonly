@@ -1,6 +1,6 @@
 // Cartonly 桌面版：在 Electron 内部处理页面和数据请求。
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, session } = require('electron');
 const { createHash, randomUUID } = require('node:crypto');
 const path = require('path');
 const fs = require('fs');
@@ -29,6 +29,7 @@ let closeApproved = false;
 const pendingProjects = process.argv.slice(1).filter(isProject);
 
 async function boot() {
+  nativeTheme.themeSource = 'dark';
   process.env.DATA_DIR = path.join(app.getPath('userData'), 'data');
   const { handleRequest } = require('./app/server.js');
   const localSession = session.defaultSession;
@@ -150,12 +151,6 @@ ipcMain.handle('save-project', (ev, name, contents) => {
   if (typeof contents !== 'string') throw new Error('唛头文件内容无效');
   return saveExport(owner, name, contents, 'cartonly', 'Cartonly 唛头文件');
 });
-
-if (WINDOWS) {
-  ipcMain.handle('title-bar-theme', (ev, light) => {
-    appWindow(ev).setTitleBarOverlay({ symbolColor: light === true ? '#373737' : '#e2e2e2' });
-  });
-}
 
 ipcMain.handle('list-printers', async (ev) => {
   const printers = await appWindow(ev).webContents.getPrintersAsync();

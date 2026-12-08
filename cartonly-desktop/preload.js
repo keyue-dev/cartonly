@@ -27,7 +27,4 @@ contextBridge.exposeInMainWorld('cartonly', {
   },
   listPrinters: () => ipcRenderer.invoke('list-printers'),
   printLabels: (document, options) => ipcRenderer.invoke('print-labels', document, options),
-  ...(process.platform === 'win32' ? {
-    setTitleBarTheme: (light) => ipcRenderer.invoke('title-bar-theme', light),
-  } : {}),
 });

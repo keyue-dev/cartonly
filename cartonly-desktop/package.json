@@ -1,7 +1,7 @@
 {
   "name": "cartonly",
   "productName": "Cartonly",
-  "version": "1.0.38",
+  "version": "1.0.44",
   "description": "Cartonly 唛头设计与打印",
   "author": "Keyue Electric Appliance",
   "license": "MIT",
@@ -29,8 +29,14 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "../LICENSE", "to": "LICENSE.Cartonly.txt" },
-      { "from": "../carton-mark/public/licenses", "to": "cartonly-licenses" }
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE.Cartonly.txt"
+      },
+      {
+        "from": "../carton-mark/public/licenses",
+        "to": "cartonly-licenses"
+      }
     ],
     "asar": true,
     "win": {
