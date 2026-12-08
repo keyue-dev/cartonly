@@ -2,7 +2,7 @@
 
 Cartonly 是一款本地运行的纸箱唛头设计、排版与打印工具，适用于需要反复制作外箱标识的包装和出货工作。
 
-![Cartonly 深色唛头编辑器，右侧填写字段，白色画板显示示例唛头](docs/images/cartonly-editor.png)
+![Cartonly 编辑器中的 KY-01 示例，A6 横向唛头上有条码和二维码](docs/images/cartonly-editor-ky-01.png)
 
 ## 功能
 
